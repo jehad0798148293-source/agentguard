@@ -1,0 +1,4 @@
+safe.json
+*.local
+.env*
+node_modules/
