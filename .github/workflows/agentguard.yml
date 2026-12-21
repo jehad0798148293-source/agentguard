@@ -1,0 +1,23 @@
+name: AgentGuard Security Check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  agentguard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run AgentGuard scan (clean example target)
+        # Replace ./examples/clean-AGENTS.md with your own MCP config / AGENTS.md / SKILL.md paths.
+        run: node ./bin/agentguard.js scan ./examples/clean-AGENTS.md --format sarif --out agentguard.sarif --fail-on high
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: agentguard.sarif
