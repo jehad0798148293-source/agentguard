@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "project-docs": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem@2026.1.1", "/workspace/docs-only"],
+      "env": {
+        "READ_ONLY": "true"
+      }
+    },
+    "github-readonly": {
+      "url": "https://api.githubcopilot.com/mcp/",
+      "env": {
+        "GITHUB_TOKEN": "${GITHUB_READONLY_TOKEN}"
+      }
+    }
+  }
+}
