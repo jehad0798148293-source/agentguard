@@ -1,0 +1,27 @@
+{
+  "name": "@staffquantum/agentguard",
+  "version": "1.0.0",
+  "description": "Zero-dependency local security auditor for MCP configs and AI agent instruction files (SKILL.md, CLAUDE.md, AGENTS.md, .cursorrules). Zero upload, zero network calls.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "agentguard": "./bin/agentguard.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "examples/",
+    "README.md"
+  ],
+  "exports": {
+    ".": "./src/core.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/agentguard.test.mjs",
+    "bench": "node test/bench.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": ["mcp", "security", "audit", "ai-agents", "sarif", "secrets", "prompt-injection", "zero-dependency"]
+}
