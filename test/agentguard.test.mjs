@@ -207,5 +207,30 @@ test("12. Detects AG-023 metadata SSRF, AG-024 dynamic exec/eval, AG-025 path tr
   for (const id of ["AG-023", "AG-024", "AG-025", "AG-026"]) {
     assert.ok(ids.has(id), `Expected rule ${id} to fire`);
   }
-  assert.ok(res.summary.rulesEvaluated === 26);
+  assert.ok(res.summary.rulesEvaluated === 33);
+});
+
+test("13. v1.1 agent settings: bypass mode, blanket allow, auto-trusted MCP, remote hooks, env secret, VS Code auto-approve", () => {
+  const raw = fs.readFileSync(path.join(EXAMPLES, "risky-claude-settings.json"), "utf8");
+  const res = analyzeAgentConfig(raw, { fileName: "settings.json" });
+  assert.equal(res.ok, true);
+  const ids = res.findings.map((f) => f.ruleId);
+  for (const id of ["AG-027", "AG-028", "AG-029", "AG-030", "AG-031", "AG-032", "AG-033", "AG-007"]) {
+    assert.ok(ids.includes(id), `Expected rule ${id} to fire`);
+  }
+  const remoteHook = res.findings.find((f) => f.ruleId === "AG-029" && f.severity === "critical");
+  assert.ok(remoteHook, "curl | bash hook must be critical");
+  const localHook = res.findings.find((f) => f.ruleId === "AG-029" && f.severity === "low");
+  assert.ok(localHook, "plain local hook is only informational");
+  assert.equal(JSON.stringify(res.findings).includes("SYNTHETICDUMMYKEY"), false);
+  assert.equal(res.redactedContent.includes("SYNTHETICDUMMYKEY"), false);
+  assert.equal(res.grade, "F");
+});
+
+test("14. v1.1 hardened agent settings produce zero findings", () => {
+  const raw = fs.readFileSync(path.join(EXAMPLES, "hardened-claude-settings.json"), "utf8");
+  const res = analyzeAgentConfig(raw, { fileName: "settings.json" });
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.findings.map((f) => `${f.ruleId} ${f.titleEn}`), []);
+  assert.equal(res.score, 100);
 });
