@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "defaultMode": "default",
+    "allow": ["Bash(npm run test:*)", "Bash(git status)", "Read(src/**)", "Edit(src/**)"],
+    "deny": ["Read(./.env)", "Read(./.env.*)", "Read(./secrets/**)", "Bash(curl:*)"]
+  },
+  "enabledMcpjsonServers": ["docs"],
+  "env": { "LOG_LEVEL": "info", "API_KEY": "${API_KEY}" }
+}
