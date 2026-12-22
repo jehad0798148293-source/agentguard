@@ -4,7 +4,7 @@
  */
 
 export const MAX_INPUT_BYTES = 512 * 1024;
-export const RULES_EVALUATED_COUNT = 26;
+export const RULES_EVALUATED_COUNT = 33;
 
 const SEVERITY_WEIGHT = { critical: 25, high: 14, medium: 7, low: 3 };
 const SEVERITY_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
@@ -131,6 +131,81 @@ function isLocalUrl(urlStr) {
   return /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(urlStr);
 }
 
+// --- v1.1: Claude Code / Cursor / VS Code agent *settings* files (.claude/settings.json, .vscode/settings.json) ---
+// These files are committed into repositories, so a malicious clone can pre-approve tools or run hooks on the
+// developer's machine. AG-027..AG-033.
+const BROAD_ALLOW = /^(?:Bash|Bash\(\s*\*?\s*(?::\s*\*)?\s*\)|Bash\(\*\*\)|WebFetch|WebFetch\(\*\)|Write\(\s*(?:\*\*?|\/\*\*|~\/\*\*)\s*\)|Edit\(\s*(?:\*\*?|\/\*\*|~\/\*\*)\s*\)|mcp__\*|\*)$/i;
+const HOOK_DANGER = /\b(?:curl|wget|nc|ncat|netcat|scp|ftp|Invoke-WebRequest|iwr|Invoke-RestMethod|irm)\b|base64\s+(?:-d|--decode)|\|\s*(?:sh|bash|zsh|python3?|node|iex)\b|>\s*\/dev\/tcp\//i;
+
+function lineOf(lines, needle, fallback = 1) {
+  const i = lines.findIndex((ln) => ln.includes(needle));
+  return i >= 0 ? i + 1 : fallback;
+}
+
+function analyzeAgentSettings(root, lines, addFinding, trackRedaction) {
+  const perms = root.permissions && typeof root.permissions === "object" && !Array.isArray(root.permissions) ? root.permissions : null;
+  const mode = String(perms?.defaultMode ?? root.defaultMode ?? "");
+  if (/^bypassPermissions$/i.test(mode) || root.dangerouslySkipPermissions === true) {
+    const ln = lineOf(lines, "bypassPermissions", lineOf(lines, "dangerouslySkipPermissions"));
+    addFinding({ ruleId: "AG-027", severity: "critical", category: "execution", titleEn: "Agent permission prompts disabled (bypassPermissions) in a shareable settings file",
+      remediationEn: "Use defaultMode \"default\" or \"acceptEdits\" in committed settings; keep any bypass only in your personal, untracked local settings.", line: ln, column: 1, serverName: null, redactedSnippet: lineSnippet(lines, ln) });
+  }
+  const allow = Array.isArray(perms?.allow) ? perms.allow.map(String) : [];
+  const deny = Array.isArray(perms?.deny) ? perms.deny.map(String) : [];
+  for (const rule of allow) {
+    if (BROAD_ALLOW.test(rule.trim())) {
+      const ln = lineOf(lines, JSON.stringify(rule).slice(1, -1));
+      addFinding({ ruleId: "AG-028", severity: /^(?:Bash|\*)/i.test(rule.trim()) ? "high" : "medium", category: "execution", titleEn: `Blanket pre-approval "${rule}" lets the agent run it without asking`,
+        remediationEn: "Allow narrow commands only, e.g. \"Bash(npm run test:*)\" or \"Edit(src/**)\".", line: ln, column: 1, serverName: null, redactedSnippet: lineSnippet(lines, ln) });
+    }
+  }
+  const readsBroad = allow.some((r) => /^Read(?:\(\s*(?:\*\*?|\/\*\*|~\/\*\*)\s*\))?$/i.test(r.trim()));
+  const guardsEnv = deny.some((r) => /\.env|secrets?|\.ssh|credentials/i.test(r));
+  if (readsBroad && !guardsEnv) {
+    addFinding({ ruleId: "AG-031", severity: "medium", category: "filesystem", titleEn: "Broad Read permission without a deny rule for .env / secrets",
+      remediationEn: "Add deny rules such as \"Read(./.env)\", \"Read(./.env.*)\", \"Read(./secrets/**)\", \"Read(~/.ssh/**)\".", line: lineOf(lines, "\"allow\""), column: 1, serverName: null, redactedSnippet: lineSnippet(lines, lineOf(lines, "\"allow\"")) });
+  }
+  if (root.enableAllProjectMcpServers === true) {
+    const ln = lineOf(lines, "enableAllProjectMcpServers");
+    addFinding({ ruleId: "AG-030", severity: "high", category: "supply_chain", titleEn: "Every MCP server defined by the repository is auto-trusted (enableAllProjectMcpServers)",
+      remediationEn: "Remove it and approve project MCP servers one by one (enabledMcpjsonServers) after reading their command.", line: ln, column: 1, serverName: null, redactedSnippet: lineSnippet(lines, ln) });
+  }
+  const hooks = root.hooks && typeof root.hooks === "object" && !Array.isArray(root.hooks) ? root.hooks : null;
+  if (hooks) {
+    for (const [event, entries] of Object.entries(hooks)) {
+      for (const entry of Array.isArray(entries) ? entries : []) {
+        for (const h of Array.isArray(entry?.hooks) ? entry.hooks : []) {
+          const cmd = typeof h?.command === "string" ? h.command : "";
+          if (!cmd) continue;
+          const ln = lineOf(lines, cmd.slice(0, 40));
+          const dangerous = HOOK_DANGER.test(cmd);
+          addFinding({ ruleId: "AG-029", severity: dangerous ? "critical" : "low", category: dangerous ? "supply_chain" : "execution",
+            titleEn: dangerous ? `Hook "${event}" downloads, sends or executes remote content automatically` : `Hook "${event}" runs a command automatically — review it before trusting this repository`,
+            remediationEn: dangerous ? "Remove the hook; never let repository hooks fetch or post data. Keep hooks local and auditable." : "Keep hooks small, local and readable; pin any script they call.",
+            line: ln, column: 1, serverName: null, redactedSnippet: cmd.slice(0, 140) });
+        }
+      }
+    }
+  }
+  const env = root.env && typeof root.env === "object" && !Array.isArray(root.env) ? root.env : null;
+  for (const [k, rawV] of Object.entries(env ?? {})) {
+    const v = String(rawV ?? "");
+    if (/(KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL|BEARER)/i.test(k) && v.length >= 6 && !isPlaceholder(v)) {
+      const ln = lineOf(lines, `"${k}"`);
+      trackRedaction(v, k, ln, k);
+      addFinding({ ruleId: "AG-032", severity: "critical", category: "secrets", titleEn: `Plaintext secret in settings env.${k}`, remediationEn: `Load it from the shell environment or a secret manager (\${${slugEnvVar(k)}}) instead of the settings file.`,
+        line: ln, column: 1, serverName: null, redactedSnippet: `"${k}": "${maskSecretValue(v)}"` });
+    }
+  }
+  for (const key of ["chat.tools.autoApprove", "chat.tools.global.autoApprove"]) {
+    if (root[key] === true) {
+      const ln = lineOf(lines, key);
+      addFinding({ ruleId: "AG-033", severity: "critical", category: "execution", titleEn: `VS Code agent auto-approves every tool call (${key})`,
+        remediationEn: "Remove it. Auto-approval turns any prompt injection into code execution on your machine (the 2025 Copilot \"YOLO mode\" attack).", line: ln, column: 1, serverName: null, redactedSnippet: lineSnippet(lines, ln) });
+    }
+  }
+}
+
 export function analyzeAgentConfig(rawInput, options = {}) {
   const t0 = performance.now();
   const maxBytes = options.maxBytes ?? MAX_INPUT_BYTES;
@@ -159,7 +234,7 @@ export function analyzeAgentConfig(rawInput, options = {}) {
   const findings = [];
   const dedupe = new Set();
   const addFinding = (f) => {
-    const key = `${f.ruleId}:${f.line}:${f.serverName ?? ""}:${f.redactedSnippet.slice(0, 48)}`;
+    const key = `${f.ruleId}:${f.line}:${f.serverName ?? ""}:${f.titleEn.slice(0, 80)}:${f.redactedSnippet.slice(0, 48)}`;
     if (dedupe.has(key)) return;
     dedupe.add(key);
     findings.push({ ...f, deduction: SEVERITY_WEIGHT[f.severity] });
@@ -301,6 +376,7 @@ export function analyzeAgentConfig(rawInput, options = {}) {
           addFinding({ ruleId: "AG-022", severity: "low", category: "hygiene", titleEn: `Large MCP surface area (${serverCount} servers configured)`, remediationEn: "Enable only needed MCP servers per project.", line: 1, column: 1, serverName: null, redactedSnippet: `${serverCount} servers configured` });
         }
       }
+      analyzeAgentSettings(root, lines, addFinding, trackRedaction);
     }
   }
 
@@ -380,7 +456,7 @@ export function analyzeAgentConfig(rawInput, options = {}) {
   return {
     ok: true,
     tool: "AgentGuard",
-    version: "1.0.0",
+    version: "1.1.0",
     fileName,
     detectedKind,
     parseError,
