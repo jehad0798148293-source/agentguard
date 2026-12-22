@@ -1,13 +1,14 @@
 {
   "name": "@staffquantum/agentguard",
-  "version": "1.0.0",
-  "description": "Zero-dependency local security auditor for MCP configs and AI agent instruction files (SKILL.md, CLAUDE.md, AGENTS.md, .cursorrules). Zero upload, zero network calls.",
+  "version": "1.1.0",
+  "description": "Zero-dependency local security auditor for MCP configs, Claude Code / VS Code agent settings and AI agent instruction files (SKILL.md, CLAUDE.md, AGENTS.md, .cursorrules). Zero upload, zero network calls.",
   "type": "module",
   "license": "MIT",
   "bin": {
     "agentguard": "./bin/agentguard.js"
   },
   "files": [
+    "action.yml",
     "bin/",
     "src/",
     "examples/",

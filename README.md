@@ -1,62 +1,76 @@
-# AgentGuard v1.0.0 — MCP & AI Agent Config Security Auditor
+# AgentGuard v1.1 — security scan for MCP configs and AI coding-agent settings
 
-**Zero-dependency, zero-upload local security auditor** for:
-- MCP client configs (`claude_desktop_config.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, JSON/JSONC)
-- AI coding agent instruction & skill files (`SKILL.md`, `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.windsurfrules`)
+**Zero-dependency, zero-upload, MIT.** Scans the files that decide what your AI coding agent is allowed to do:
 
-Built by **StaffQuantum** from real developer pain-point demand (`developer_tools`: 89/192 signals on MCP servers, coding agent guardrails, and local security audits).
+- MCP client configs — `claude_desktop_config.json`, `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` (JSON/JSONC)
+- **Agent settings (new in 1.1)** — `.claude/settings.json`, `.claude/settings.local.json`, `.vscode/settings.json`
+- Instruction & skill files — `SKILL.md`, `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.windsurfrules`
 
-## Why Local & Zero-Upload?
-Scanning a file that may contain live API keys or database URLs by uploading it to a third-party SaaS creates a bigger risk than the misconfiguration itself. AgentGuard runs **100% locally** inside your browser or via Node.js (`>= 18`, zero npm dependencies, zero outbound network calls).
+Try it in the browser (nothing is uploaded): **https://staffquantum.com/apps/agent-guard**
 
-## Quick Start (CLI)
+## Why
+Agent settings travel with repositories. A cloned repo can pre-approve `Bash(*)`, switch off permission prompts,
+auto-trust every MCP server it defines, or add a hook that runs `curl … | bash` the moment you open the project.
+AgentGuard flags these before you trust the repo — locally, without sending your configs (and the keys inside them) anywhere.
+
+## Quick start
 ```bash
-# Scan a single MCP config
-node bin/agentguard.js scan ./examples/risky-mcp.json
-
-# Scan a directory, emit SARIF 2.1.0 for CI / GitHub Code Scanning
-node bin/agentguard.js scan ./examples --format sarif --out report.sarif --fail-on high
-
-# Auto-redact detected secrets into a shareable file
-node bin/agentguard.js scan ./examples/risky-mcp.json --redact ./safe-mcp.json --fail-on none
-
-# Pipe from stdin
-cat claude_desktop_config.json | node bin/agentguard.js scan - --format json
+git clone https://github.com/jehad0798148293-source/agentguard
+node agentguard/bin/agentguard.js scan .claude/settings.json
+node agentguard/bin/agentguard.js scan .                       # whole repo (skips node_modules, .git, build dirs)
+node agentguard/bin/agentguard.js scan . --format sarif --out agentguard.sarif --fail-on high
+node agentguard/bin/agentguard.js scan claude_desktop_config.json --redact safe.json   # shareable, secrets replaced by ${ENV_VAR}
 ```
 
-## Security Rules (22 Rules: `AG-001` .. `AG-022`)
-| Range | Category | Examples |
+## GitHub Action
+```yaml
+permissions:
+  contents: read
+  security-events: write
+steps:
+  - uses: actions/checkout@v4
+  - uses: jehad0798148293-source/agentguard@v1
+    with:
+      path: .
+      fail-on: high          # critical | high | medium | low | none
+      # baseline: .agentguard-baseline.json
+```
+Results appear in **Security → Code scanning** and in the job summary. Or run `agentguard init-ci` to write the workflow for you.
+
+**Adopting in an existing repo:** `agentguard scan . --write-baseline .agentguard-baseline.json` records today's findings as accepted;
+CI then fails only on *new* risks (`--baseline .agentguard-baseline.json`).
+
+## Rules (33)
+| IDs | Area | Examples |
 | --- | --- | --- |
-| `AG-001..005` | Secrets & Credentials | LLM/payment keys, GitHub/AWS/Slack/webhook tokens, private keys/JWTs, DB URIs with passwords, literal `env.*` secrets |
-| `AG-006..009` | Execution & Supply Chain | `bash -c` / `eval()`, `curl \| sh`, unpinned `npx`/`uvx`, `--dangerously-skip-permissions`, `sudo`, `chmod 777` |
-| `AG-010..012` | Filesystem Boundaries | Root mounts (`/`, `/etc`, `docker.sock`, `C:\`), `~/.ssh` / `~/.aws` / `.env`, `../` traversal |
-| `AG-013..016` | Network & Transport | Remote cleartext `http://` MCP URLs, `0.0.0.0` binding, `NODE_TLS_REJECT_UNAUTHORIZED=0`, `--no-auth`, wildcard CORS |
-| `AG-017..019` | Prompt Injection & Smuggling | Zero-width / bidi Unicode smuggling, override directives, hidden HTML comments, opaque Base64 blobs |
-| `AG-020` | Lethal Trifecta | Composite alert when private data + untrusted input + shell/exfiltration coexist |
-| `AG-021..022` | Config Hygiene | Duplicate MCP server keys (shadowing), malformed JSON/JSONC, missing `command`/`url`, wildcard `*` args, >12 servers |
+| AG-001..005 | Secrets | LLM/payment keys, GitHub/AWS/Slack tokens, private keys/JWTs, DB URIs with passwords, literal `env` secrets |
+| AG-006..009 | Execution & supply chain | `bash -c`, `curl \| sh`, unpinned `npx`/`uvx`, `--dangerously-skip-permissions`, `sudo`, `chmod 777` |
+| AG-010..012 | Filesystem | root / `C:\` / `docker.sock` mounts, `~/.ssh` `~/.aws`, `../` traversal |
+| AG-013..016 | Network | cleartext remote MCP URLs, `0.0.0.0`, TLS verification off, `--no-auth`, wildcard CORS |
+| AG-017..019 | Prompt injection | zero-width/bidi Unicode, override directives, hidden HTML comments, opaque Base64 |
+| AG-020 | Lethal trifecta | private data + untrusted input + exec/exfiltration in one agent |
+| AG-021..022 | Hygiene | duplicate server keys, malformed JSON, wildcard args, >12 servers |
+| AG-023..026 | Code patterns | cloud metadata SSRF, `eval`/`shell:true`, unsafe deserialisation, `<system>` role spoofing |
+| **AG-027** | Agent settings | `defaultMode: bypassPermissions` committed to a shareable settings file |
+| **AG-028** | Agent settings | blanket pre-approval: `Bash(*)`, `WebFetch`, `Edit(**)`, `mcp__*` |
+| **AG-029** | Agent settings | hooks — critical when they download, post or pipe to a shell; informational otherwise |
+| **AG-030** | Agent settings | `enableAllProjectMcpServers: true` (repository MCP servers auto-trusted) |
+| **AG-031** | Agent settings | broad `Read` with no deny rule for `.env` / secrets / `~/.ssh` |
+| **AG-032** | Agent settings | plaintext secrets in the settings `env` block |
+| **AG-033** | VS Code | `chat.tools.autoApprove: true` (auto-approved agent tools) |
 
-## Exports
-- **Redacted Config** (`${ENV_VAR}` placeholders, raw secrets stripped)
-- **JSON** (full structured result)
-- **SARIF 2.1.0** (GitHub Code Scanning compatible)
-- **Markdown** (human-readable audit report)
-- **CSV** (formula-injection safe)
+Outputs: text, JSON, SARIF 2.1.0, Markdown, CSV (formula-injection safe), redacted config.
 
-## Security Guarantees
-- Zero network calls, zero telemetry, zero `eval()`.
-- Secret masking before rendering snippets or writing reports.
-- Hard byte cap (`512 KB` default, `2 MB` CLI max).
-- Symlinks skipped during directory scans.
-- Bounded regexes resistant to ReDoS.
+## Guarantees
+No network calls, no telemetry, no `eval`. Secrets are masked before they reach any report. Symlinks are skipped,
+inputs are size-capped, regexes are bounded. `npm test` runs 14 tests (Node ≥ 18, no dependencies).
 
-## Run Tests & Benchmark
-```bash
-npm test
-npm run bench
-```
+## Need a second pair of eyes?
+StaffQuantum offers a **$149 one-time AI-agent security review for teams**: we review your repositories' MCP/agent
+settings and instruction files and hand back a prioritised report, hardened configs and a team policy.
+https://staffquantum.com/apps/agent-guard
 
 ## الملخص بالعربية
-**AgentGuard** أداة تدقيق أمني مجانية بالكامل ومفتوحة محلياً (دون أي رفع ملفات للخادم أو تبعيات خارجية) لفحص إعدادات **MCP** وملفات تعليمات وكلاء البرمجة (`SKILL.md`, `CLAUDE.md`, `AGENTS.md`, `.cursorrules`). ترصد **22 قاعدة أمنية** تشمل الأسرار الصريحة، وأوامر التثبيت غير المثبّتة، وحقن الأوامر والمحارف المخفية، و«الثالوث القاتل»، وتولّد نسخة مقنّعة بـ `${ENV_VAR}` مع تقارير JSON وSARIF وMarkdown وCSV.
-
----
-*Status: Local package built for V2 Phase 4 review. Not published to GitHub/npm yet. Optional Team/CI Pack ($1.99 planned) is NOT created or enabled in Polar.*
+**AgentGuard** أداة مجانية مفتوحة المصدر تفحص محلياً — دون رفع أي ملف — إعدادات MCP وإعدادات Claude Code وVS Code
+وملفات تعليمات الوكلاء عبر 33 قاعدة: الأسرار المكشوفة، والخطّافات التي تعمل تلقائياً عند فتح مستودع، وتعطيل أسئلة الإذن،
+والموافقة التلقائية على الأدوات، وحقن الأوامر. تعمل في المتصفح وسطر الأوامر وGitHub Actions.

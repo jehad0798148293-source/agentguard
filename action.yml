@@ -1,0 +1,48 @@
+name: "AgentGuard — AI agent & MCP config security scan"
+description: "Zero-upload scan of MCP configs, .claude/settings.json, CLAUDE.md, AGENTS.md, SKILL.md and .cursorrules. SARIF for GitHub Code Scanning."
+author: "StaffQuantum"
+branding:
+  icon: "shield"
+  color: "green"
+inputs:
+  path:
+    description: "File or directory to scan"
+    default: "."
+  fail-on:
+    description: "Fail the job on findings at or above: critical | high | medium | low | none"
+    default: "high"
+  baseline:
+    description: "Optional baseline file of accepted findings (created with --write-baseline)"
+    default: ""
+  upload-sarif:
+    description: "Upload results to GitHub Code Scanning (needs permissions: security-events: write)"
+    default: "true"
+runs:
+  using: "composite"
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "20"
+    - name: AgentGuard scan
+      shell: bash
+      env:
+        AG_PATH: ${{ inputs.path }}
+        AG_FAIL: ${{ inputs.fail-on }}
+        AG_BASE: ${{ inputs.baseline }}
+      run: |
+        set +e
+        ARGS=(scan "$AG_PATH" --format sarif --out agentguard.sarif --fail-on "$AG_FAIL")
+        [ -n "$AG_BASE" ] && ARGS+=(--baseline "$AG_BASE")
+        node "$GITHUB_ACTION_PATH/bin/agentguard.js" "${ARGS[@]}"
+        echo "code=$?" >> "$GITHUB_OUTPUT"
+        node "$GITHUB_ACTION_PATH/bin/agentguard.js" scan "$AG_PATH" --format md --fail-on none ${AG_BASE:+--baseline "$AG_BASE"} >> "$GITHUB_STEP_SUMMARY"
+      id: scan
+    - name: Upload SARIF
+      if: ${{ always() && inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: agentguard.sarif
+        category: agentguard
+    - name: Result
+      shell: bash
+      run: exit ${{ steps.scan.outputs.code }}
